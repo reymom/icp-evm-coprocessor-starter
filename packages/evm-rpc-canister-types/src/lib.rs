@@ -1,6 +1,6 @@
 #![allow(non_snake_case, clippy::large_enum_variant)]
 use candid::{self, CandidType, Deserialize, Principal};
-use ic_cdk::api::call::{call_with_payment128, CallResult as Result};
+use ic_cdk::call::{Call, CallResult as Result, Error};
 
 pub type Regex = String;
 #[derive(CandidType, Deserialize, Debug, Clone)]
@@ -429,6 +429,31 @@ pub enum RequestCostResult {
     Err(RpcError),
 }
 
+/// Modern replacement for `call_with_payment128`.
+///
+/// * `Args` – candid-encodable tuple or value you send.
+/// * `R`    – **inner** type you expect back (e.g. `MultiCallResult`).
+///
+/// The remote canister always replies with a 1-tuple `(R,)`, so we
+/// decode that and return `CallResult<R>`.
+pub async fn call_with_cycles<Args, R>(
+    canister: Principal,
+    method: &'static str,
+    args: Args,
+    cycles: u128,
+) -> Result<(R,)>
+where
+    Args: CandidType,
+    for<'de> (R,): Deserialize<'de> + CandidType,
+{
+    Call::unbounded_wait(canister, method)
+        .with_arg(args)
+        .with_cycles(cycles)
+        .await?
+        .candid::<(R,)>()
+        .map_err(Error::from)
+}
+
 #[derive(Debug, Clone)]
 pub struct EvmRpcCanister(pub Principal);
 impl EvmRpcCanister {
@@ -439,7 +464,7 @@ impl EvmRpcCanister {
         arg2: CallArgs,
         cycles: u128,
     ) -> Result<(MultiCallResult,)> {
-        call_with_payment128(self.0, "eth_call", (arg0, arg1, arg2), cycles).await
+        call_with_cycles(self.0, "eth_call", (arg0, arg1, arg2), cycles).await
     }
     pub async fn eth_fee_history(
         &self,
@@ -448,7 +473,7 @@ impl EvmRpcCanister {
         arg2: FeeHistoryArgs,
         cycles: u128,
     ) -> Result<(MultiFeeHistoryResult,)> {
-        call_with_payment128(self.0, "eth_feeHistory", (arg0, arg1, arg2), cycles).await
+        call_with_cycles(self.0, "eth_feeHistory", (arg0, arg1, arg2), cycles).await
     }
     pub async fn eth_get_block_by_number(
         &self,
@@ -457,7 +482,7 @@ impl EvmRpcCanister {
         arg2: BlockTag,
         cycles: u128,
     ) -> Result<(MultiGetBlockByNumberResult,)> {
-        call_with_payment128(self.0, "eth_getBlockByNumber", (arg0, arg1, arg2), cycles).await
+        call_with_cycles(self.0, "eth_getBlockByNumber", (arg0, arg1, arg2), cycles).await
     }
     pub async fn eth_get_logs(
         &self,
@@ -466,7 +491,7 @@ impl EvmRpcCanister {
         arg2: GetLogsArgs,
         cycles: u128,
     ) -> Result<(MultiGetLogsResult,)> {
-        call_with_payment128(self.0, "eth_getLogs", (arg0, arg1, arg2), cycles).await
+        call_with_cycles(self.0, "eth_getLogs", (arg0, arg1, arg2), cycles).await
     }
     pub async fn eth_get_transaction_count(
         &self,
@@ -475,7 +500,7 @@ impl EvmRpcCanister {
         arg2: GetTransactionCountArgs,
         cycles: u128,
     ) -> Result<(MultiGetTransactionCountResult,)> {
-        call_with_payment128(
+        call_with_cycles(
             self.0,
             "eth_getTransactionCount",
             (arg0, arg1, arg2),
@@ -490,7 +515,7 @@ impl EvmRpcCanister {
         arg2: String,
         cycles: u128,
     ) -> Result<(MultiGetTransactionReceiptResult,)> {
-        call_with_payment128(
+        call_with_cycles(
             self.0,
             "eth_getTransactionReceipt",
             (arg0, arg1, arg2),
@@ -505,19 +530,19 @@ impl EvmRpcCanister {
         arg2: String,
         cycles: u128,
     ) -> Result<(MultiSendRawTransactionResult,)> {
-        call_with_payment128(self.0, "eth_sendRawTransaction", (arg0, arg1, arg2), cycles).await
+        call_with_cycles(self.0, "eth_sendRawTransaction", (arg0, arg1, arg2), cycles).await
     }
     pub async fn get_metrics(&self) -> Result<(Metrics,)> {
-        ic_cdk::call(self.0, "getMetrics", ()).await
+        call_with_cycles(self.0, "getMetrics", (), 0).await
     }
     pub async fn get_nodes_in_subnet(&self) -> Result<(u32,)> {
-        ic_cdk::call(self.0, "getNodesInSubnet", ()).await
+        call_with_cycles(self.0, "getNodesInSubnet", (), 0).await
     }
     pub async fn get_providers(&self) -> Result<(Vec<Provider>,)> {
-        ic_cdk::call(self.0, "getProviders", ()).await
+        call_with_cycles(self.0, "getProviders", (), 0).await
     }
     pub async fn get_service_provider_map(&self) -> Result<(Vec<(RpcService, ProviderId)>,)> {
-        ic_cdk::call(self.0, "getServiceProviderMap", ()).await
+        call_with_cycles(self.0, "getServiceProviderMap", (), 0).await
     }
     pub async fn request(
         &self,
@@ -526,7 +551,7 @@ impl EvmRpcCanister {
         arg2: u64,
         cycles: u128,
     ) -> Result<(RequestResult,)> {
-        call_with_payment128(self.0, "request", (arg0, arg1, arg2), cycles).await
+        call_with_cycles(self.0, "request", (arg0, arg1, arg2), cycles).await
     }
     pub async fn request_cost(
         &self,
@@ -534,10 +559,11 @@ impl EvmRpcCanister {
         arg1: String,
         arg2: u64,
     ) -> Result<(RequestCostResult,)> {
-        ic_cdk::call(self.0, "requestCost", (arg0, arg1, arg2)).await
+        call_with_cycles(self.0, "requestCost", (arg0, arg1, arg2), 0).await
     }
     pub async fn update_api_keys(&self, arg0: Vec<(ProviderId, Option<String>)>) -> Result<()> {
-        ic_cdk::call(self.0, "updateApiKeys", (arg0,)).await
+        let ((),) = call_with_cycles::<_, ()>(self.0, "updateApiKeys", (arg0,), 0).await?;
+        Ok(())
     }
 }
 
