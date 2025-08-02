@@ -444,14 +444,18 @@ pub async fn call_with_cycles<Args, R>(
 ) -> Result<(R,)>
 where
     Args: CandidType,
-    for<'de> (R,): Deserialize<'de> + CandidType,
+    R: CandidType + for<'de> Deserialize<'de>,
 {
-    Call::unbounded_wait(canister, method)
-        .with_arg(args)
-        .with_cycles(cycles)
-        .await?
-        .candid::<(R,)>()
-        .map_err(Error::from)
+    let call = if cycles > 0 {
+        Call::unbounded_wait(canister, method)
+            .with_arg(args)
+            .with_cycles(cycles)
+    } else {
+        Call::bounded_wait(canister, method).with_arg(args)
+    };
+
+    let response = call.await.map_err(Error::from)?;
+    response.candid_tuple::<(R,)>().map_err(Error::from)
 }
 
 #[derive(Debug, Clone)]
